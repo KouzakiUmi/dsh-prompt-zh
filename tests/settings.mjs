@@ -227,6 +227,14 @@ export async function settingsChecks() {
     assert.equal(fullAssembly.sections.find((row) => row.name === 'plan:policy').text, customPlan);
   });
   const client = loadClient();
+  check('client: Alpha 3 无 mode 的宿主表单可保存，旧版内存和只读表单不放行', () => {
+    const ready = { status: 'ready', writable: true };
+    assert.equal(client.writableHostForm(ready), true);
+    assert.equal(client.writableHostForm({ ...ready, mode: 'host' }), true);
+    assert.equal(client.writableHostForm({ ...ready, mode: 'memory' }), false);
+    assert.equal(client.writableHostForm({ ...ready, writable: false }), false);
+    assert.equal(client.writableHostForm({ ...ready, status: 'loading' }), false);
+  });
   const controller = client.createDraftController();
   let writes = 0;
   let snapshot = { status: 'ready', revision: 4, value: { preferences: { disabledComponents: [], overrides: {} } } };
@@ -287,6 +295,11 @@ export function schemaChecks(z) {
   strip(plain);
   const rehydrated = new z(plain);
   assert.ok(rehydrated(value));
+  // Alpha 3's Settings Host reconstructs the form before it serializes it again.
+  const shipped = new z(JSON.parse(JSON.stringify(rehydrated.toJSON())));
+  assert.ok(shipped(value));
+  assert.throws(() => shipped({ preferences: { overrides: { unknown: '文本' } } }));
+  assert.throws(() => shipped({ preferences: { overrides: { [entry.id]: '丢失捕获' } } }));
   assert.throws(() => schema({ preferences: { overrides: { [entry.id]: '丢失捕获' } } }));
   assert.throws(() => schema({ preferences: { overrides: { unknown: '文本' } } }));
   assert.throws(() => schema({ preferences: { disabledComponents: ['unknown'] } }));

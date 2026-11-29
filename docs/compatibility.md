@@ -52,6 +52,8 @@ Host＋Client 接入已核验 Core `0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc
 
 ## 验证证据与版本归属
 
+Core `0.2.3-alpha.3` 会按名称在 Session 中持久记录系统指引。插件保留宿主原有的撤销记录。工具不再可见时会撤销已写入的相关指引和动态策略，重新可见时恢复。原生可写设置表单省略 `mode`；插件也会保留设置 schema 的二次序列化，以便宿主和客户端继续校验条目 ID 与动态占位符。以真实 Alpha 3 验证了系统段落的写入、撤销、恢复和运行时上下文刷新。版本诊断保留最近一次完整的核心组件核验基线。
+
 [宿主隔离测试](<../tests/host-smoke.mjs>)先前直接解析展开的 Desktop 模块；2026-10-15 再核验了当前 ASAR 版本的只读静态副本。2026-10-22 以只读 ASAR 解析复核包版本与插件依赖的服务契约（`settings.configure`、`configEditor`、`connection.fetch.register`、`pluginPackages.packageOf`）仍存在，并把 ASAR 只读解包到工作区临时目录后运行 host-smoke：rc.2 宿主与 alpha.3 fixture 均为 ALL PASS（插件加载、assemble、作用域监听、卸载清理与 `refreshContext` 边界）。该次静态复核未运行浏览器回归。提取时验证归档文件完整性，未修改安装包；测试只创建内存服务，不加载生产 Profile、凭据或真实 provider。
 
 2026-10-23 的 1.3.2 修复快照重新通过离线回归、清单校验、alpha.3 fixture 与 rc.2 解包宿主的 host-smoke。使用现场已有 Playwright Core 1.63.0、Chrome 和 rc.2 前端静态库（React 18.3.1）完成离线浏览器回归：编辑／模拟宿主保存进入实际翻译、草稿还原、390px 布局、依赖消失禁用保存和样式清理均通过。没有访问生产 GUI 或进行生产 Profile 保存。
