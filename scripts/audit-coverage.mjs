@@ -1,4 +1,4 @@
-// 只读巡检：回放一份会话中的最后一份 system prompt 与注入消息。
+// 只读巡检：重建会话当前生效的系统段落；注入消息另按日志历史巡检。
 // 输出是启发式归因，不是最终请求覆盖率；不读 Profile 配置，不发网络、不写会话。
 // 用法：node scripts/audit-coverage.mjs [--session file] [--plugin dir] [--profile dir] [--json] [--strict]
 // .jsonl 可用 Node 18+；.jsonl.zstd 需要带 zstd 支持的 Node（22.15+）。
@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
 
 const INJECTION_NOTES = {
-  'runtime-context': '快照正文在 assemble 阶段中文化并挂到插件自有条目，宿主 refreshContext 重建后保留；标题句与 required 条目（工作目录、团队身份）仍由宿主生成英文',
+  'runtime-context': '部分条目由宿主在 refreshContext 时刷新；快照标题和 required 条目（如工作目录、当前主机、协作身份）不等于插件可改写的系统段',
   'skill-catalog': '技能摘要和正文按设计不做通用翻译',
   'agent-instructions': '用户自己的指令正文不做通用翻译',
   'compact-checkpoint': '会话压缩摘要由宿主生成，内容是历史对话本身，不属于提示词',
@@ -115,6 +115,67 @@ function textOf(content) {
   if (Array.isArray(content)) return content.map((part) => typeof part?.text === 'string' ? part.text : '').join('\n');
   return typeof content === 'string' ? content : '';
 }
+
+// 先重建消息位置，再按顺序解释系统增量。压缩可以把新记录放回旧头位置，
+// 也能用非系统消息遮蔽一段历史；sourceEventSeqs 只是引用，不决定可见性。
+const SURFACE_TYPES = new Set(['system/message', 'developer/message', 'user/message', 'assistant/message', 'tool/result']);
+function effectiveSystemSections(records) {
+  const surface = [];
+  let snapshots = 0;
+  for (const record of records) {
+    if (!SURFACE_TYPES.has(record.type)) continue;
+    if (record.type === 'system/message') snapshots++;
+    const op = record.surfaceOp;
+    if (op === undefined || op === 'append') { // 旧导出无标记时沿用记录顺序。
+      surface.push(record);
+    } else {
+      if (op?.op !== 'replace' || !Number.isSafeInteger(op.startSeq) || !Number.isSafeInteger(op.endSeq)) {
+        throw new Error('无法重建 surfaceOp：无效的替换范围');
+      }
+      const from = surface.findIndex(node => node.seq === op.startSeq);
+      const to = surface.findIndex(node => node.seq === op.endSeq);
+      if (from < 0 || to < from) {
+        throw new Error('无法重建 surfaceOp：替换范围不在当前消息表层');
+      }
+      surface.splice(from, to - from + 1, record);
+    }
+  }
+
+  let legacy, attributed = false;
+  const byName = new Map();
+  for (const record of surface) {
+    if (record.type !== 'system/message') continue;
+    const message = record.data?.message, source = message?.source;
+    if (source?.sections === undefined) { // 旧版本的无名整份快照不能按名字相消。
+      legacy = textOf(message?.content);
+      byName.clear();
+      attributed = false;
+      continue;
+    }
+    if (!Array.isArray(source.sections)) throw new Error('无效 system/message：sections 不是数组');
+    attributed = true;
+    if (source.reset === true || source.complete === true) { // 完整模式进入/退出、压缩重建均有 reset。
+      legacy = undefined;
+      byName.clear();
+    }
+    for (const section of source.sections) {
+      if (!section || typeof section.name !== 'string' || !section.name) throw new Error('无效 system/message：缺少段名');
+      if (section.state === 'retired') { byName.delete(section.name); continue; }
+      const block = message.content?.[section.contentIndex];
+      if (section.state !== 'active' || !Number.isFinite(section.order) || !Number.isSafeInteger(section.contentIndex) || section.contentIndex < 0
+        || block?.type !== 'text' || typeof block.text !== 'string') throw new Error('无效 system/message：段状态、order 或 contentIndex 不合法');
+      // 只取规范正文。退役/替换通知（noticeIndex）与整体替代通知不算作指令。
+      if (block.text.trim()) byName.set(section.name, { name: section.name, order: section.order, text: block.text });
+      else byName.delete(section.name);
+    }
+  }
+  // 有来源的空系统头/撤回是已知零段；缺记录和没有证据的空旧快照不能冒充通过。
+  if (!attributed && !legacy?.trim()) throw new Error('未找到可核实的 system/message，无法作出覆盖结论');
+  const sections = [...byName.values()].sort((a, b) => a.order - b.order || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  if (legacy?.trim()) sections.unshift({ text: legacy });
+  return { sections, snapshots, activeSections: legacy?.trim() ? null : byName.size };
+}
+
 function readVersions(profileDir) {
   const versions = {};
   const packages = { gitbash: 'dsh-gitbash-shell', hindsight: '@vectorize-io/hindsight-coding-agents' };
@@ -193,45 +254,52 @@ export function knownHindsightFragment(text, rules) {
 }
 
 export function auditRecords(records, plugin, runtime) {
-  const systems = records.filter((record) => record.type === 'system/message');
-  const systemText = textOf(systems.at(-1)?.data?.message?.content);
-  if (!systemText.trim()) throw new Error('未找到非空 system/message，无法作出覆盖结论');
+  const effective = effectiveSystemSections(records);
+  const systemText = effective.sections.map(section => section.text).join('\n\n');
   const ruleList = plugin.getRules().map((rule) => ({ ...rule, pattern: regexOf(rule.source) }));
   // 目录 ID 可能是变体而非实际 section 名；别把 runtime-named 后缀当成分发入口。
   const sectionNames = [...new Set(ruleList.filter((rule) => rule.component === 'core' && rule.matchMode !== 'section')
     .map((rule) => rule.source.startsWith('section: ') ? rule.source.slice(9) : rule.id.startsWith('core:') && rule.pattern ? rule.id.slice(5) : undefined)
     .filter(Boolean).map((name) => name.replace(/-runtime-named$/u, '')))]
     .filter((name) => name !== 'deployment:persona-prefix');
-  const heads = [...systemText.matchAll(/^###[ \t]*MCP[ \t]+(?:server:[ \t]*|服务器：[ \t]*)([^\r\n]+)$/gimu)];
-  const regions = heads.map((head, index) => ({
-    server: head[1].trim(), text: systemText.slice(head.index, heads[index + 1]?.index ?? systemText.length),
-  }));
-  const outsideMcp = heads.length ? systemText.slice(0, heads[0].index) : systemText;
-  const pending = englishFragments(outsideMcp).map((text) => ({ text }));
-  const mcpReport = regions.map((region) => {
-    const translated = plugin.translateMcp(`mcp:${region.server}`, region.text, runtime);
-    const remaining = englishFragments(translated);
-    // 记录只到下一个 MCP 标题为止，末尾可能跟着宿主自己的 section。
-    // 能被宿主 section 规则命中的片段属于宿主段落，不计入该服务器的未译残留。
-    const owned = remaining.filter((fragment) => !sectionNames.some((name) => plugin.translate(name, fragment, runtime) !== fragment));
-    const trailing = remaining.length - owned.length;
-    pending.push(...remaining.map((text) => ({ text, server: region.server })));
-    return {
-      server: region.server, characters: region.text.length, translated: translated !== region.text,
-      untranslated: owned.length, trailingHostSections: trailing,
-    };
+  const regions = effective.sections.flatMap(({ name, text }) => {
+    if (name !== undefined) return [{ text, sourceSection: name, server: name.startsWith('mcp:') ? name.slice(4) : undefined }];
+    // 只有无来源的旧快照才从标题猜边界；带名字的普通段中可能恰有 MCP 标题示例。
+    const heads = [...text.matchAll(/^###[ \t]*MCP[ \t]+(?:server:[ \t]*|服务器：[ \t]*)([^\r\n]+)$/gimu)];
+    return [{ text: text.slice(0, heads[0]?.index ?? text.length) }, ...heads.map((head, index) => ({
+      server: head[1].trim(), text: text.slice(head.index, heads[index + 1]?.index ?? text.length),
+    }))];
   });
+  const pending = [], mcpReport = [];
+  for (const region of regions) {
+    const { sourceSection, server } = region;
+    if (server === undefined) {
+      const fragments = englishFragments(region.text);
+      // 有可信段边界才执行真实的整段转换。不能拆行后尝试精确多段规则，也不能在
+      // 整段未命中时用单独一行冒充成功。保留部分翻译输出以核对残留。
+      const translated = sourceSection !== undefined && fragments.length ? plugin.translate(sourceSection, region.text, runtime) : region.text;
+      if (translated !== region.text) pending.push({ text: fragments.join('\n\n'), sourceSection, translated });
+      else for (const text of fragments) pending.push({ text, sourceSection });
+      continue;
+    }
+    const translated = plugin.translateMcp(`mcp:${server}`, region.text, runtime);
+    const remaining = englishFragments(translated);
+    // 旧快照末尾的宿主段落只能近似归因；有 sourceSection 则无需猜测。
+    const trailing = sourceSection === undefined ? remaining.filter(fragment => sectionNames.some(name => plugin.translate(name, fragment, runtime) !== fragment)).length : 0;
+    for (const text of remaining) pending.push({ text, server, sourceSection });
+    mcpReport.push({ server, characters: region.text.length, translated: translated !== region.text,
+      untranslated: remaining.length - trailing, trailingHostSections: trailing });
+  }
   const covered = [], uncovered = [];
-  for (const { text, server } of pending) {
+  for (const { text, server, sourceSection, translated } of pending) {
     const candidates = ruleList.filter((rule) => rule.pattern?.test(text)).map((rule) => rule.id);
-    // 只把实际回放发生替换视为可归因；正则命中但被版本门控阻止，不算覆盖。
-    const sectionReplays = sectionNames
-      // 拼合后的快照没有 section 边界；按独立行近似回放，禁止前缀译文吞掉下一行未知指导。
-      .map((name) => ({ name, output: text.replace(/[^\r\n]+/gu, (line) => plugin.translate(name, line, runtime)) }))
-      .filter((row) => row.output !== text);
+    // 旧整份快照缺少边界，仍按行尝试近似归因，避免前缀译文吞掉下一行未知指导。
+    const sectionReplays = sourceSection !== undefined ? (translated === undefined ? [] : [{ name: sourceSection, output: translated }])
+      : sectionNames.map((name) => ({ name, output: text.replace(/[^\r\n]+/gu, (line) => plugin.translate(name, line, runtime)) }))
+        .filter((row) => row.output !== text);
     const sections = sectionReplays.map((row) => row.name).slice(0, 3);
     // MCP 区域已经按其 server 回放；禁止去掉标题后再次跨服务器套用译表。
-    const replay = server === undefined ? plugin.translateInjectedText(text, runtime) : text;
+    const replay = sourceSection === undefined && server === undefined ? plugin.translateInjectedText(text, runtime) : text;
     const injected = replay !== text;
     // 只替换了一部分不算整段覆盖：逐条检查回放输出里的英文残留，
     // 只要有一条回放把英文清干净才算覆盖；仍有独立英文残留就计入未覆盖并保留归因。
@@ -241,7 +309,7 @@ export function auditRecords(records, plugin, runtime) {
     const residual = injected || sectionReplays.length > 0
       ? [...injectedResidual, ...sectionResiduals.flat()]
       : residualEnglish(text);
-    const entry = { head: text.replace(/\s+/gu, ' ').slice(0, 70), characters: text.length, rules: candidates, sections, server };
+    const entry = { head: text.replace(/\s+/gu, ' ').slice(0, 70), characters: text.length, rules: candidates, sections, server, sourceSection };
     if (settled) covered.push(entry);
     else uncovered.push({
       ...entry, partial: sections.length > 0 || injected,
@@ -276,9 +344,9 @@ export function auditRecords(records, plugin, runtime) {
   return {
     versions: runtime.versions,
     system: {
-      characters: systemText.length, snapshots: systems.length,
+      characters: systemText.length, snapshots: effective.snapshots, activeSections: effective.activeSections,
       paragraphs: systemText.split(/\n\s*\n/u).filter((p) => p.trim()).length,
-      english: { paragraphs: pending.length, mcpBlocks: regions.length, characters: pending.reduce((n, p) => n + p.text.length, 0) },
+      english: { paragraphs: pending.length, mcpBlocks: mcpReport.length, characters: pending.reduce((n, p) => n + p.text.length, 0) },
       covered, uncovered, mcp: mcpReport,
     },
     injections,
@@ -307,17 +375,20 @@ export async function main(argv = process.argv.slice(2)) {
     console.log('会话:', report.session);
     console.log('插件:', report.plugin);
     console.log('版本:', Object.entries(report.versions).map(([id, info]) => `${id}=${info.version ?? '不可核验'}`).join(', ') || '(无可核验第三方版本)');
-    console.log(`\n系统提示词: ${report.system.characters} 字符 / ${report.system.paragraphs} 段（取最后一份快照）`);
+    console.log(`\n当前有效系统提示词: ${report.system.characters} 字符 / ${report.system.paragraphs} 段（${report.system.activeSections === null ? '含旧整份快照，来源数未知' : `${report.system.activeSections} 个非空来源`}；审查有效指令，不是请求 token 数）`);
     console.log(`MCP 回放后待归因英文: ${report.system.english.paragraphs} 段`);
     console.log('\nMCP 区块:');
     for (const block of report.system.mcp) console.log(`  ${block.translated ? '有替换' : '未替换'}  ${block.server} (${block.characters} 字符，区域内残留英文段 ${block.untranslated})`);
     console.log(`\n回放可归因英文段（${report.system.covered.length}）:`);
-    for (const row of report.system.covered) console.log(`  [${row.sections.length ? `section 近似归因 ${row.sections.join(', ')}` : `注入规则 ${row.rules.join(', ')}`}] ${row.head}`);
+    for (const row of report.system.covered) {
+      const origin = row.sourceSection ?? (row.sections.length ? `section 近似归因 ${row.sections.join(', ')}` : `注入规则 ${row.rules.join(', ')}`);
+      console.log(`  [${origin}] ${row.head}`);
+    }
     console.log(`\n未归因英文段（${report.system.uncovered.length}）:`);
     for (const row of report.system.uncovered) {
       const partial = row.partial ? '[部分替换] ' : '';
       const residual = row.residual?.length ? ` → 回放后残留 ${row.residual.length} 段（${row.residual[0]}）` : '';
-      console.log(`  ${partial}${row.head}${residual}`);
+      console.log(`  ${row.sourceSection ? `[${row.sourceSection}] ` : ''}${partial}${row.head}${residual}`);
     }
     console.log(`\n注入消息: ${report.injections.length} 条（不含 source.kind=user 的用户输入）`);
     for (const row of report.injections.filter((r) => r.english || r.remaining)) {

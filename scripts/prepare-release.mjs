@@ -17,11 +17,13 @@ export function validatePack(info) {
   for (const required of [
     'package.json', 'cordis.patch.yml', 'LICENSE', 'README.md', 'CHANGELOG.md',
     'lib/index.js', 'lib/injections.js', 'lib/lifecycle.js', 'lib/mcp.js',
-    'docs/compatibility.md', 'docs/development.md', 'assets/banner.svg', 'assets/README.md'
+    'docs/compatibility.md', 'docs/development.md', 'assets/banner.svg', 'assets/README.md',
+    'scripts/audit-coverage.mjs'
   ]) {
     if (!paths.has(required)) throw new Error('Missing packaged file: ' + required);
   }
-  const leaked = [...paths].filter((x) => x.startsWith('.github/') || x.startsWith('tests/') || x.startsWith('node_modules/'));
+  const leaked = [...paths].filter((x) => x.startsWith('.github/') || x.startsWith('tests/') || x.startsWith('node_modules/')
+    || (x.startsWith('scripts/') && x !== 'scripts/audit-coverage.mjs'));
   if (leaked.length > 0) throw new Error('Packaged files must not include dev-only paths: ' + leaked.slice(0, 5).join(', '));
   return pack;
 }

@@ -48,6 +48,101 @@ export function auditCoverageChecks() {
     assert.equal(report.injections.length, 0);
     assert.equal(report.unresolved, 0);
   });
+  // 模拟宿主日志，不采集生产对话。contentIndex 指向正文，noticeIndex 与整体替换通知不是正文。
+  const named = (seq, contributions, { reset, complete, op = 'append' } = {}) => {
+    const content = [], sections = [];
+    const block = text => content.push({ type: 'text', text }) - 1;
+    if (reset) block('Overall replacement notice, not an instruction.');
+    for (const [name, text, order = 0] of contributions) {
+      const noticeIndex = [block('Replacement notice, not an instruction.')];
+      sections.push(text === null ? { name, state: 'retired', noticeIndex }
+        : { name, state: 'active', order, noticeIndex, contentIndex: block(text) });
+    }
+    return { type: 'system/message', seq, surfaceOp: op, data: { message: {
+      role: 'system', content, source: { kind: 'system-prompt', sections, reset, complete },
+    } } };
+  };
+  const replace = (startSeq, endSeq = startSeq) => ({ op: 'replace', startSeq, endSeq });
+  check('audit: 首步 17 段，重启末条只改 2 段；按来源保留、撤回、恢复与稳定排序', () => {
+    const first = named(4, [
+      ['timeline:planning', '时间线。', 10], ['mcp:fixture', 'Original server instruction.', 20],
+      ['a-first', 'First pending instruction.', 1], ['z-next', 'Next pending instruction.', 1],
+      ...Array.from({ length: 13 }, (_, i) => [`fixture:${i}`, '中文。', i + 30]),
+    ]);
+    const withdraw = named(8, [['timeline:planning', '时间线更新。', 10], ['mcp:fixture', '', 20]]);
+    const restore = named(10, [['timeline:planning', '时间线复原。', 10], ['mcp:fixture', 'Restored server instruction.', 20]]);
+    const off = audit([first, withdraw]);
+    assert.deepEqual(off.system.uncovered.map(row => row.head), ['First pending instruction.', 'Next pending instruction.']);
+    assert.equal(off.system.activeSections, 16);
+    const on = audit([first, withdraw, restore]);
+    assert.equal(on.system.activeSections, 17);
+    assert.equal(on.system.snapshots, 3);
+    assert.deepEqual(on.system.uncovered.map(row => row.sourceSection), ['a-first', 'z-next', 'mcp:fixture']);
+    assert.deepEqual(on.system.mcp.map(row => [row.server, row.untranslated]), [['fixture', 1]]);
+    assert.equal(strictExit(on), 1);
+    const retire = audit([first, named(11, [['a-first', null], ['z-next', 'Next pending instruction.', -1]])]);
+    assert.deepEqual(retire.system.uncovered.map(row => row.sourceSection), ['z-next', 'mcp:fixture']);
+  });
+  check('audit: 有来源时 MCP 不吞下一普通段，标题示例和相似原文不改变归属', () => {
+    const githubText = 'The GitHub MCP Server provides tools to interact with GitHub platform.';
+    const report = audit([named(1, [
+      ['mcp:github', `### MCP server: github\n\n${githubText}`, 1],
+      ['fixture:ordinary', `### MCP server: github\n\n${githubText}`, 2],
+      ['fixture:unknown', 'Unknown independent host guidance.', 3],
+    ])]);
+    assert.equal(report.system.mcp.length, 1);
+    assert.equal(report.system.mcp[0].trailingHostSections, 0);
+    assert.equal(report.system.mcp[0].untranslated, 0);
+    assert.ok(report.system.uncovered.some(row => row.sourceSection === 'fixture:ordinary' && row.head === githubText));
+    assert.ok(report.system.uncovered.some(row => row.sourceSection === 'fixture:unknown' && !row.server));
+  });
+  check('audit: 命名段按完整原文回放严格多段规则；部分翻译、无关中文化不能算全面命中', () => {
+    const exact = 'A full paragraph needs exact matching.\n\nA second paragraph is part of the same rule.';
+    const exactPlugin = { ...plugin, translate: (name, text) => name !== 'fixture:exact' ? text
+      : text === exact ? '完整匹配。'
+      : text === `${exact}\nUnknown remainder here.` ? '部分匹配。\nUnknown remainder here.' : text };
+    const run = text => auditRecords([named(1, [['fixture:exact', text]])], exactPlugin, new TranslationRuntime({}).operation('audit'));
+    assert.equal(run(exact).unresolved, 0);
+    assert.ok(run(exact).system.covered.some(row => row.sourceSection === 'fixture:exact'));
+    assert.equal(run(`${exact}\nUnknown remainder here.`).unresolved, 1);
+    const drifted = run(`${exact}\nDifferent future wording.`);
+    assert.ok(drifted.unresolved > 0);
+    assert.equal(drifted.system.covered.length, 0);
+  });
+  check('audit: complete 进入/退出、显式全空及普通增量中的空头', () => {
+    const base = named(1, [['old', 'Obsolete instruction.']]);
+    const enter = named(2, [['owner', '完整提示。']], { complete: true, reset: true });
+    assert.equal(audit([base, enter]).unresolved, 0);
+    const leave = named(3, [['new', 'New pending instruction.']], { reset: true });
+    assert.deepEqual(audit([base, enter, leave]).system.uncovered.map(row => row.sourceSection), ['new']);
+    for (const records of [[named(0, [])], [base, named(2, [['old', '']])], [base, named(2, [], { reset: true })]]) {
+      const report = audit(records);
+      assert.equal(report.system.activeSections, 0);
+      assert.equal(report.system.characters, 0);
+      assert.equal(report.unresolved, 0);
+    }
+    assert.equal(audit([base, named(2, [])]).unresolved, 1); // 空增量不是 reset。
+    assert.equal(audit([system('Old unattributed instruction.'), enter]).unresolved, 0);
+  });
+  check('audit: 按当前 surface 位置替换、保留后续增量；压缩清空旧节点后重建头', () => {
+    const first = named(1, [['base', 'Old base instruction.']]);
+    const delta = named(3, [['late', 'Later instruction.']]);
+    const user = { ...injection('user', '用户输入'), seq: 2, surfaceOp: 'append' };
+    const newHead = named(4, [['base', '新头。']], { reset: true, op: replace(1) });
+    // 事件 4 替换位置 1，不是排在 3 后的重置；3 的指令仍然有效。
+    assert.deepEqual(audit([first, user, delta, newHead]).system.uncovered.map(row => row.sourceSection), ['late']);
+    const summary = { ...injection('compact-checkpoint', '摘要。'), seq: 4, surfaceOp: replace(2, 3) };
+    assert.deepEqual(audit([first, user, delta, summary]).system.uncovered.map(row => row.sourceSection), ['base']);
+    const compact = [{ type: 'compaction/summary' }, named(5, [], { op: replace(3) }),
+      named(6, [['fresh', '重建。']], { reset: true, op: replace(1) })];
+    assert.equal(audit([first, user, delta, ...compact]).unresolved, 0);
+    assert.throws(() => audit([first, named(6, [], { op: replace(999) })]), /surfaceOp/u);
+  });
+  check('audit: 无效 contentIndex 不伪装成成功撤回', () => {
+    const broken = named(1, [['owner', 'Test instruction.']]);
+    broken.data.message.source.sections[0].contentIndex = 99;
+    assert.throws(() => audit([broken]), /contentIndex/u);
+  });
   check('audit: 中英文混合注入、部分替换仍报告剩余英文', () => {
     const report = audit([system('中文系统提示。'), injection('plugin:example', '已有中文。\nElapsed since the preceding step context: unavailable.\nUnknown future instruction.')]);
     assert.equal(report.injections[0].translatable, true);

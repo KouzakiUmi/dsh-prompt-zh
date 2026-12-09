@@ -43,6 +43,16 @@ export async function settingsChecks() {
       for (const row of rows.filter((item) => item.component === component.id)) assert.deepEqual([...row.versions].sort(), compatible, row.id);
     }
   });
+  check('settings: 已验证的三个核心版本显示精确基线，范围内未核验版不显示为已验证', () => {
+    for (const [version, status] of [['0.2.2-rc.5', 'exact'], ['0.2.3-alpha.3', 'exact'], ['0.2.3-alpha.4', 'exact'], ['0.2.3-alpha.5', 'mismatch']]) {
+      const versions = Object.fromEntries(COMPONENTS.filter(c => !c.thirdParty).map(c => [c.id, { version }]));
+      const report = new TranslationRuntime({}, () => versions).describe();
+      const core = report.components.filter(c => !c.thirdParty);
+      assert.equal(core.length, 5);
+      assert.ok(core.every(c => c.versionStatus === status && c.enabled));
+      assert.ok(report.components.filter(c => ['gitbash', 'hindsight'].includes(c.id)).every(c => !c.enabled));
+    }
+  });
   const identity = rows.find((row) => row.id === 'core:harness:identity');
   const timestamp = rows.find((row) => row.component === 'time' && row.defaultText.startsWith('准备第 $1'));
   const bash = rows.find((row) => row.component === 'gitbash' && row.defaultText.startsWith('当前工作 shell') && row.defaultText.includes('/tmp'));

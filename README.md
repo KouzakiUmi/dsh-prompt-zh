@@ -28,7 +28,7 @@ DeepSeek Harness 的系统提示词中文化插件。把已知英文规则译成
 | --- | --- |
 | 系统行为指引 | 中文化已知提示词段落，按当前可见工具裁剪相关句子 |
 | MCP 使用规则 | Blender、Context7、GitHub、Playwright、Chrome DevTools 按已知原文守卫翻译，不依赖服务器版本；未知服务器保持原文，不用 MCP 客户端版本冒充 |
-| 运行时提醒 | 处理时间／时区、工作区指令包装、技能目录调用纪律、Hindsight 记忆规则等已知文本；运行时快照的框架句（旧版 `Current runtime context…` 与 0.2.2 起的 `The following information describes your current session…` 两种措辞）、文件策略、审批、Subagent 委派、实现目录与 Web GUI URL 在宿主刷新重建后仍保留中文；工作目录／团队身份两条 required 上下文仍由宿主生成英文。聊天页「上下文注入」面板会把中文化条目显示为 `prompt-zh:*` 前缀名（文本为中文），属于面板如实展示，不影响模型请求 |
+| 运行时提醒 | 翻译已知的时间、工作区、技能目录与 Hindsight 包装。匹配的可选上下文在刷新后可保留中文；工作目录、当前主机、协作身份等必需事实以及快照标题可能由宿主重新生成，仍为英文。`prompt-zh:*` 是中文化条目的来源名，不表示重复注入 |
 | Git Bash 附加指导 | 中文化已知 MSYS 路径、shell 路由及 `run_code` 开启／关闭提示；只替换匹配的 Bash description 附加文本 |
 | 工具调用契约 | 保留工具名、参数 schema、代码和动态值；通用 description 及未知附加内容保持原文 |
 
@@ -50,13 +50,11 @@ Browser time zone for this request: unavailable. Ask the user to clarify otherwi
 
 ## 中文化，不等于全部改写
 
-**已知规则才替换，未知内容不猜译。** 翻译可以重复执行；没有命中时保留原文。工具相关句子按可见工具集裁剪，不向模型推荐不存在的工具。
+**已知规则才替换，未知内容不猜译。** 翻译可以重复执行；没有命中时保留原文。工具相关句子只按已确认的本步工具声明裁剪。Core `0.2.3-alpha.4` 使用 `toolStep.declarations`；读取失败不等于工具集为空，此时保留宿主指引，不自行推测可用工具。
 
 运行时翻译保留全局兜底，并在 agent 初始化完成后注册本 agent 的作用域监听器，覆盖随后由 preset 挂载的时间等注入；对已经存在的 agent 回补，并随 agent、依赖或插件卸载清理。
 
-1.3.4 修复运行时上下文快照被宿主刷新重建覆盖的问题，并放行已逐条核验的 Git Bash 0.43.2（保留 0.39.0／0.39.4／0.42.2 与 Core 0.2.1-rc.3 基线）、Hindsight 0.8.2；版本发布状态以 GitHub Release 与 npm registry 为准，安装后仍需在目标 Profile 验收。Git Bash、Hindsight 仅在当前解析包版本与条目已核验精确版本一致时翻译，未知或不符版本保留原文；已知 MCP server 独立按原文守卫执行。运行时上下文经 assemble 中文化后改挂插件自有条目，宿主 `refreshContext` 重建时仍保留中文；快照标题句与两条 required 上下文（工作目录、团队身份）仍由宿主生成英文。
-
-1.3.7 适配 Core `0.2.2-rc.1`：该版本起工具声明由 tools provider 持有，`system-prompt/assemble` 的水位值不再携带 `tools`，宿主在瀑布之后追加声明。插件改为从 assemble 上下文的 `toolSet` 读取本步骤获准的工具名用于段落裁剪与策略生成，旧宿主仍从瀑布值读取。代价是 Git Bash 附加指导不再能在 assemble 阶段改写 bash description（新宿主没有可用的工具声明改写入口，保持原文属于已知边界），新增的 `tool:apply_patch`、`tool:schedule` 段落与技能发现不完整分支已补译文。
+Git Bash、Hindsight 按独立的精确版本门控；已知 MCP 只翻译命中的原文。Core `0.2.2-rc.1` 起工具声明由提供方持有，通用工具说明和参数不是此插件的翻译入口。具体基线和未覆盖范围见[兼容性说明](docs/compatibility.md)。
 
 ## 逐条编辑译文
 
@@ -108,8 +106,8 @@ dsh plugin --profile web add "<tarball 的绝对路径>"
 **不读取账户凭据，不改宿主安装包，不启动子进程，不向外部翻译服务发送提示词。** 翻译处理本身不写文件；保存操作复用宿主原生配置表单，由宿主写入当前 Profile。版本证据只读取公开解析得到的包 manifest 名称／版本；客户端仅以同源 GET 读取已认证的固定诊断路径，不进行外部网络翻译。
 
 - `systemPrompt` 是必需宿主服务；`agents` 动态接入，缺少时保留静态翻译与全局兜底。
-- Node.js 要求 `>=18`；DSH 使用 `>=0.2.1-alpha.2 <0.3.0-0` 范围放行整个 Core 0.2.x（含后续 alpha/rc），已核验基线记录在 `dshReleases`（最新 `0.2.2-rc.3`）。范围放行表示宿主可加载且既有接口与规则回归通过，不代表新版新增的每条英文都有译文；0.3.0 起不自动声明兼容。兼容声明不代表所有宿主、provider 和插件组合均完成现场验收。
-- 当前适配基线为桌面安装包随包 `@deepseek-ai/dsh@0.2.2-rc.3`（壳 `2.0.23-next`，cordis 4.1.0、schemastery 3.19.0）；只读解包后运行 host-smoke 为 ALL PASS。保留 rc.1、rc.5、rc.4（dsh-go 手机 App 本机引擎）、alpha.3 fixture 与 rc.2 既有验证记录；没有在生产 Profile 安装或进行真实配置保存验收。
+- Node.js 要求 `>=18`；DSH 版本范围仍为 `>=0.2.1-alpha.2 <0.3.0-0`。范围决定是否允许尝试加载，不等于逐版测试。只有实际核验的版本才登记到 `dshReleases`；不因通过区间检查而放行新的第三方规则或 0.3.x。
+- **1.3.10 回归基线：`0.2.2-rc.5`、`0.2.3-alpha.3`、`0.2.3-alpha.4`。** 覆盖工作区和技能包装、时间、配置 Schema、系统提示与运行时快照；旧版本的历史证据继续保留。这里不是对每条英文、所有客户端或每种模型组合的全量认证。
 
 ## 进一步了解
 
@@ -117,8 +115,8 @@ dsh plugin --profile web add "<tarball 的绝对路径>"
 | --- | --- |
 | [兼容性与覆盖范围](docs/compatibility.md) | 能翻译什么、英文残留原因、已验证环境与权限边界 |
 | [开发与验证](docs/development.md) | 模块结构、离线测试、真实宿主验证、打包与发布流程 |
-| [本轮适配与加固报告](docs/audit-report.md) | 本轮改动、真实会话巡检结果、验证证据与待决事项 |
-| [更新记录](CHANGELOG.md) | 1.3.9 适配 Alpha 3 系统指引撤销与译文保存、1.3.8 兼容范围与 0.2.2 快照框架句、1.3.7 适配 Core 0.2.2-rc.1（工具声明归属变化）、1.3.4 运行时快照修复与 Git Bash 0.43.2 放行、1.3.3 兼容 Core rc.3 与已核实的历史里程碑 |
+| [1.3.2 历史加固报告](docs/audit-report.md) | 当时的审查与测试记录；最新版本以兼容性说明和更新记录为准 |
+| [更新记录](CHANGELOG.md) | Alpha 4 工具可见性、系统增量巡检，以及早期版本的撤回、兼容和快照修复 |
 | [展示资源说明](assets/README.md) | 横幅的事实来源、字体引用与文档素材约定 |
 
 ---

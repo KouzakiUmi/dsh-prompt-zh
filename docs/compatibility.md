@@ -1,6 +1,22 @@
 # 兼容性与覆盖范围
 
-[返回主页](../README.md) · [开发与验证](development.md) · [本轮报告](audit-report.md)
+[返回主页](../README.md) · [开发与验证](development.md) · [历史报告](audit-report.md)
+
+## 1.3.10 验证矩阵（2026-12-09）
+
+| Core | 实际验证 | 证据边界 |
+| --- | --- | --- |
+| `0.2.2-rc.5` | 官方 npm 同版组件：真实 Cordis 组装与卸载、`toolSet` 旧入口、动态时间、上下文刷新、Schema 往返 | 不含生产 Profile 和浏览器交互 |
+| `0.2.3-alpha.3` | 官方 npm 同版组件：真实工具注册表和 `ToolStep`、内存 Session 指引写入／撤回／恢复、运行时上下文刷新 | 沿用该版的 Session 构造接口；不是用 Alpha 4 模拟 Alpha 3 |
+| `0.2.3-alpha.4` | 实际宿主：捕获步骤快照后改变工具注册表，检查指引仍匹配快照，并验证明确空集、后续恢复、必需/可选上下文刷新 | 不改真实会话、模型、权限或设置，不代表所有英文都有译文 |
+
+三版另外各跑同一份契约测试：从对应包实际生成工作区基线、技能目录及撤空、时间与时区，检查模型文本与保留的来源和正文；用实际 Schemastery 验证配置的二次序列化、动态占位符和未知键拒绝。目录、投影和输入均是内存夹具，不读取生产内容、不调用模型。测试入口见[开发文档](development.md#真实宿主契约验证)。
+
+检查时[官方 npm 包](https://www.npmjs.com/package/@deepseek-ai/dsh?activeTab=versions)的 `latest`/`next` 为 `0.2.2-rc.5`，`alpha` 为 `0.2.3-alpha.4`；对应[上游发布列表](https://github.com/deepseek-ai/deepseek-harness/releases)亦列出 Alpha 4 与前一版 Alpha 3。渠道标签会移动，兼容登记使用**精确包版本**，不绑定可变标签。
+
+Alpha 3/4 的本步声明由 `context.toolStep.declarations` 给出，归属必须匹配当前 Agent。无法可靠读取时保留宿主工具指引，不以全局列表代替本步声明；确认是空集时才按无工具裁剪。宿主仍拥有工具名称、参数和说明，插件不会在请求层改写它们。下文历史验证中的 `toolSet` 是旧宿主接口。
+
+系统提示也不是“日志中最后一条消息”：重启时一条更新可能只改两个命名段，其余有效段继续存在。巡检按来源重建，不把历史撤回通知当作当前模型的行为规则。此项验证不等于新增英文、各客户端设置页或远端请求已全面覆盖。
 
 ## 翻译从哪里进入
 
@@ -40,7 +56,7 @@ Host＋Client 接入已核验 Core `0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc
 
 ## 为什么仍可能看到英文
 
-1. **运行时快照的标题与 required 条目**：核心 `dsh-agent-loop` 在 `pre-step` 后通过 `refreshContext` 重新调用 context provider，并替换 `runtime-context` 消息。本插件在 assemble 阶段中文化的运行时上下文会挂到自有条目名（`prompt-zh:*`）下，宿主重建时 `providers.get(name)` 为空，因此译文保留（`dsh-system-prompt` 只保留「仅由 assembly waterfall 新增」的条目）；文件策略、审批、Subagent 委派、实现目录、Web GUI URL 与 Git Bash POSIX 指导按此保留中文。快照的框架句由宿主生成，两种措辞都按原文守卫翻译：旧版 `joinContextSections` 的 `Current runtime context…`，以及 `0.2.2` 起 `dsh-agent-loop` 自行拼装消息时使用的 `The following information describes your current session…`（首次快照与后续替代两种）；措辞再次变化时保留英文。仍为英文的部分只有两条 `required: true` 的上下文（`working-directory:current`、`team:identity`）与宿主拼在其他位置的固定英文——它们不能改名，否则会被宿主按原名补回英文条目并重复出现。上述行为在 rc.3 解包宿主上经隔离实验与回归确认，未修改 Core 或来源插件。
+1. **运行时快照的标题与必需事实**：`refreshContext` 可能在 `pre-step` 后重新生成上下文。已中文化的可选项挂在 `prompt-zh:*` 名下，刷新时可保留；宿主标记为 `required` 的条目不能靠改名本地化，否则会按原名补回并可能重复。此类事实随宿主和作用域而变，包括工作目录、当前工具主机与协作身份。快照框架句的两代已知措辞只在经过翻译管线时替换，之后重建的标题仍可能为英文。插件不修改宿主实现。
 2. **聊天页「上下文注入」面板的条目名**：`0.2.2` 起聊天页会为注入消息渲染可展开的「上下文注入」行，面板内容取自消息的 `source`（`kind`／`form`／`sections`），其中 `sections` 直接显示每个运行时上下文条目的 **名字与文本**。插件为中文化而改名的条目会以原名加前缀的形式出现（例如 `prompt-zh:sandbox:policy`），文本是中文译文。这是面板如实展示模型收到的条目名，不是重复注入；宿主按名字判定快照是否变化的逻辑不受影响（改名稳定，前后一致）。面板的本地化标题、`form` 分类（`snapshot`／`instructions`／`catalog` 等）由宿主提供，插件不参与。
 3. **注册发生得更晚**：创建完成后才挂载的外层 `prepend`（例如运行期间重组 preset），其返回内容仍可能晚于翻译处理。没有 Cordis `ctx` 的自定义 registry agent 也只能使用全局层，不保证覆盖其后追加的 preset 消息。
 4. **宿主之外的系统消息**：provider、网关或远端服务追加的文本可能不经过本插件的两个翻译管线。
@@ -50,9 +66,9 @@ Host＋Client 接入已核验 Core `0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc
 
 不采用替换宿主方法、操作私有 hook 列表或改写冻结请求来绕过这些边界。`llm/stream` 的 `next()` 不接收替换消息参数，冻结的 options 也不能就地改写。
 
-## 验证证据与版本归属
+## 历史验证证据与版本归属
 
-Core `0.2.3-alpha.3` 会按名称在 Session 中持久记录系统指引。插件保留宿主原有的撤销记录。工具不再可见时会撤销已写入的相关指引和动态策略，重新可见时恢复。原生可写设置表单省略 `mode`；插件也会保留设置 schema 的二次序列化，以便宿主和客户端继续校验条目 ID 与动态占位符。以真实 Alpha 3 验证了系统段落的写入、撤销、恢复和运行时上下文刷新。版本诊断保留最近一次完整的核心组件核验基线。
+1.3.9 在 Core `0.2.3-alpha.3` 适配按名称持久记录的系统指引与省略 `mode` 的原生可写设置表单；既有宿主撤销通知保持原样，设置 Schema 经二次序列化仍校验条目 ID 和占位符。1.3.10 对工具快照与核心组件版本信号的核验见页首矩阵。
 
 [宿主隔离测试](<../tests/host-smoke.mjs>)先前直接解析展开的 Desktop 模块；2026-10-15 再核验了当前 ASAR 版本的只读静态副本。2026-10-22 以只读 ASAR 解析复核包版本与插件依赖的服务契约（`settings.configure`、`configEditor`、`connection.fetch.register`、`pluginPackages.packageOf`）仍存在，并把 ASAR 只读解包到工作区临时目录后运行 host-smoke：rc.2 宿主与 alpha.3 fixture 均为 ALL PASS（插件加载、assemble、作用域监听、卸载清理与 `refreshContext` 边界）。该次静态复核未运行浏览器回归。提取时验证归档文件完整性，未修改安装包；测试只创建内存服务，不加载生产 Profile、凭据或真实 provider。
 
@@ -78,7 +94,7 @@ Core `0.2.3-alpha.3` 会按名称在 Session 中持久记录系统指引。插�
 
 **这些是具体包和桌面壳的版本，不是 DSH CLI 或 DSH 自带 npm 管理器版本。** 本轮不以 `dsh --version` 推断 Core，也未单独验证 CLI 发行版本。
 
-当前 `engines.dsh` 与 `dsh.compatibility.dsh` 使用 `>=0.2.1-alpha.2 <0.3.0-0` 范围放行整个 Core 0.2.x（含后续 alpha/rc）；`dshReleases` 记录已核验基线：`0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc.2`、`0.2.1-rc.3`、`0.2.1-rc.4`、`0.2.1-rc.5`、`0.2.2-rc.1` 和 `0.2.2-rc.3`，核心译文条目的版本元数据与之同步。范围放行不等于每个新增英文都有译文：核心译文仍按原文守卫尝试翻译，未命中保留原文；0.3.0 起不自动声明兼容，需重新核验后更新范围与基线。现场 Git Bash 为 0.43.2、Hindsight 为 0.8.2，两者独立按精确版本放行（0.43.2 的 11 条原文已逐条比对实际安装副本），未列版本保留原文；MCP 已知 server 不依赖服务器版本，按原文守卫执行，未知 server 仍不翻译。以上不是全 provider 组合或所有新增英文文本的验收；发布状态以 GitHub Release 和 npm registry 为准。
+1.3.8 登记了八个历史基线（`0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc.2` 至 `0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.3`）。1.3.10 保留这些记录，并加入页首三版；五个核心组件共用经测试与 `dshReleases` 对照的基线。`engines.dsh` 和 `dsh.compatibility.dsh` 仍是 `>=0.2.1-alpha.2 <0.3.0-0`：满足区间不证明该精确版本测试通过。Git Bash/Hindsight 的精确门控、MCP 原文守卫互相独立，未因 Core 升级放宽。
 
 2026-11-14 复核当前桌面安装包（`DSH NEXT` 壳 `2.0.23-next` 随包 Core `0.2.2-rc.3`，cordis `4.1.0`，schemastery `3.19.0`）：只读解析 ASAR 索引并解包到临时目录后运行 host-smoke，rc.3 宿主 ALL PASS（插件真实加载、assemble、时间注入、作用域监听、卸载／恢复与 `refreshContext` 边界）；宿主 `evaluatePluginCompatibility` 按 includePrerelease 语义判定新范围命中。与 npm 发布的 `0.2.2-rc.1` 对照 `dsh-system-prompt`、`dsh-time-context`、`dsh-agent-instructions`、`dsh-tool-skill`、`dsh-agent-loop`、`dsh-scope`、`dsh-app-boot`：`dsh-time-context`、`dsh-agent-instructions`、`dsh-scope` 的 JS 无差异；`dsh-system-prompt`（PTY 面板 section 等）、`dsh-tool-skill`（team/mode）、`dsh-agent-loop`（运行时上下文实现）与 `dsh-app-boot`（WSL 平台支持）存在差异。新增或变更的英文未逐条补译，按原文守卫未命中时保留英文。本轮未做全包逐文件 SHA256 对照、设置页浏览器回归和生产 Profile 保存验收。
 

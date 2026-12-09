@@ -14,11 +14,15 @@ const { Context, Service } = await load('@deepseek-ai/cordis');
 const { default: SessionProjectionRegistry } = await load('@deepseek-ai/dsh-session-projection');
 const { Session, SessionId } = await load('@deepseek-ai/dsh-session');
 const { SystemPrompt, renderContextSnapshot, renderPrompt } = await load('@deepseek-ai/dsh-system-prompt');
+const { default: Tools } = await load('@deepseek-ai/dsh-tools');
+const { ToolStep, NativeToolRegistry } = await load('@deepseek-ai/dsh-tools/pipeline');
 const ctx = new Context();
 
 try {
   await ctx.plugin(SessionProjectionRegistry);
   await ctx.plugin(SystemPrompt);
+  await ctx.plugin(Tools);
+  ctx.tools.setRoot(new NativeToolRegistry());
   class TestPackages extends Service {
     constructor(owner) { super(owner, 'pluginPackages'); }
     packageOf(name) {
@@ -42,8 +46,17 @@ try {
   const session = Session.create(SessionId('prompt-zh-alpha3'));
   session.append('turn/start', { turn: 1 });
   session.append('step/start', { turn: 1, step: 1 });
-  const assemble = (names) => prompt.assemble({ session,
-    toolSet: { view: () => new Map(names.map((name) => [name, { name }])) } });
+  const agent = { session };
+  let registrations = [];
+  function assemble(names) {
+    registrations.forEach(dispose => dispose());
+    registrations = names.map(name => ctx.tools.register({
+      name, description: 'Fixture declaration.', parameters: { type: 'object', properties: {} },
+      output: { schema: { type: 'string' }, render: () => [] },
+      execute() { throw new Error('隔离测试不执行工具'); }
+    }));
+    return prompt.assemble({ session, agent, scope: agent, toolStep: ToolStep.capture(ctx.tools, agent) });
+  }
   function commit(assembly) {
     const updates = assembly.systemUpdates(false);
     for (const { message, intent } of updates) {
@@ -84,7 +97,7 @@ try {
   const retirement = messages.flatMap(({ source }) => source.sections).find(({ name }) => name === 'tool:structured_output');
   assert.equal(retirement?.state, 'retired');
   assert.ok(messages.some(({ content }) => content.some(({ text }) => text === 'The fixture tool guidance has been withdrawn.')));
-  console.log('PASS Alpha 3: 译文写入 Session，工具消失时撤销，恢复可见时恢复，宿主撤销通知原样写回');
+  console.log('PASS Alpha 3: 实际 ToolStep 与内存 Session，工具指引撤回、恢复及宿主退役通知');
 } finally {
   await ctx.fiber.dispose();
 }

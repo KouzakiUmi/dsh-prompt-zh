@@ -442,6 +442,8 @@ const { newGuidanceChecks } = await import('./new-guidance.mjs')
 results.push(...await newGuidanceChecks(assembleHook.listener, preStep.listener))
 const { settingsChecks } = await import('./settings.mjs')
 results.push(...await settingsChecks())
+await import('./tool-visibility.mjs')
+results.push({ label: '工具可见性：步骤归属、新旧接口、空集与未知、上游原文及策略撤回', ok: true, missing: [] })
 const { auditCoverageChecks } = await import('./audit-coverage.mjs')
 results.push(...auditCoverageChecks())
 

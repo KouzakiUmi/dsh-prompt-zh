@@ -1,6 +1,6 @@
 # 开发与验证
 
-[返回主页](../README.md) · [覆盖范围](compatibility.md) · [本轮报告](audit-report.md) · [更新记录](../CHANGELOG.md)
+[返回主页](../README.md) · [覆盖范围](compatibility.md) · [历史报告](audit-report.md) · [更新记录](../CHANGELOG.md)
 
 ## 模块结构
 
@@ -19,6 +19,9 @@
 | `tests/check.mjs` / `tests/lifecycle.mjs` / `tests/new-guidance.mjs` | 离线回归、幂等、句子关联、委派解析、动态依赖、生命周期模拟及新增指导全文覆盖 |
 | `tests/fixtures/` | 本轮实际收到的 Blender 原文与已核实的 Git Bash 新旧分支样本 |
 | `tests/host-smoke.mjs` | 可选的真实宿主隔离验证 |
+| `tests/core-compat.mjs` | 逐版用真实工作区、技能、时间和配置 Schema 渲染，验证五个核心组件的版本信号 |
+| `tests/alpha3-host.mjs` | Alpha 3 的真实 `ToolStep`、内存 Session、系统指引撤回及恢复 |
+| `tests/alpha4-host.mjs` | 用 Alpha 4 的实际工具注册表、`ToolStep` 与内存 Session 验证已声明、撤回及恢复的指引 |
 | `scripts/check-manifest.mjs` | 清单、导出目标、patch 与发布字段校验 |
 | `scripts/audit-coverage.mjs` | 只读巡检最近一次会话：列出仍为英文的提示词段、可归因规则与已知边界（`--strict` 有未归因项时失败） |
 | `scripts/prepare-release.mjs` | 检查 npm pack 文件清单，并复制固定名称的 Release 资产 |
@@ -52,23 +55,33 @@ node scripts/market-alignment-check.mjs
 
 ## 会话覆盖巡检
 
-在源码仓库中使用 [巡检脚本](<../scripts/audit-coverage.mjs>)，优先显式指定一份受信任的本地会话：
+在源码仓库或 `1.3.10` 起的本地安装包目录中使用 [巡检脚本](<../scripts/audit-coverage.mjs>)，优先显式指定一份受信任的本地会话：
 
 ```sh
 npm run audit:coverage -- --session "path/to/session.v4.jsonl.zstd"
 node scripts/audit-coverage.mjs --session "path/to/session.v4.jsonl" --json --strict
 ```
 
-- 未指定 `--session` 时，从当前用户的 DSH 会话目录中选最近修改的 JSONL／压缩 JSONL，**不限当前工作区**。系统提示词取记录中的最后一份快照，注入消息检查该文件中的全部记录。
+- 未指定 `--session` 时，从当前用户的 DSH 会话目录中选最近修改的 JSONL／压缩 JSONL，**不限当前工作区**。新版系统消息可能只是增量：巡检重建当前有效章节，不把最后一条消息当成全文。旧式无章节快照沿用全文口径。注入消息一栏检查该文件中的注入历史，不等于都在当前请求中。
+- JSON 的 `system.snapshots` 是系统消息写入次数，`system.activeSections` 才是当前非空命名段数。含无法逐项归属的旧快照时后者为 `null`，不是 0；`system.characters` 也不是模型的输入 token 数。
 - `--plugin` 指定受信任的插件源码目录，默认当前目录；脚本会导入并执行其中的翻译模块。`--profile` 仅用于读取 Git Bash／Hindsight 包版本，默认 `desktop`，不读取已保存组件开关或自定义译文。报告是默认配置下的离线回放，不代表正在运行的插件副本已生效。
 - 普通 JSONL 支持 Node 18+；压缩文件需 Node 的 zstd API（22.15+）。按 [RFC 8878 标准帧结构](<https://www.rfc-editor.org/rfc/rfc8878.html#section-3.1.1>)解析边界，再交给 zlib 解压；不按内容中的魔数切帧。非标准或不支持的帧、截断帧和不完整 JSON 会明确失败，不静默丢弃记录。
 - 退出码：`0` 表示成功生成报告，`--strict` 下发现待核对项返回 `1`，输入或执行错误返回 `2`；`--json` 不改变这些规则。
-- 这是**启发式归因，不是全文覆盖率**：识别独立英文行，不完整理解同行中英混排、短词、代码、产品名和自然语言。section 归因是近似回放；版本未放行不算命中。回放只替换一部分时仍核对残留，保留命中归因但不把整段判为覆盖。Hindsight 包装与记忆正文分开核查，不能把未放行的已知包装当作正文豁免。其他已知边界单列，`source.kind=user` 的用户请求不计为插件注入。
+- 这是**启发式归因，不是全文覆盖率**：新版从持久化的来源确定章节边界，旧快照只能近似归因。英文行识别对同行中英混排、短词、代码、产品名有局限；版本未放行不算命中。回放仅替换一部分时仍核对剩余原文。Hindsight 包装与记忆正文分开，`source.kind=user` 的用户请求不计为插件注入。
 - 输出含会话路径和短文本摘要，仅适合本地查看；对外分享前应脱敏，不上传完整生产会话。
 
 [巡检回归](<../tests/audit-coverage.mjs>)纳入 `npm test`；压缩相关断言在缺少 zstd API 时显式标记跳过。
 
 ## 真实宿主契约验证
+
+使用同一个实际宿主目录运行**共同契约**和该版的**专用检查**。共同契约的第二个参数必须与目标包版本相等，不能用一个宿主冒充多个版本：
+
+```sh
+node tests/core-compat.mjs "<宿主 app 根目录>" 0.2.3-alpha.4
+node tests/alpha4-host.mjs "<宿主 app 根目录>"
+```
+
+共同契约从指定安装加载对应版本的工作区渲染、技能目录和时间插件、Schemastery；工具注册表数据和会话内容是内存夹具。三个版本使用各自的实际分发包。Alpha 4 专项先捕获工具快照再改变注册表，核对声明与指引一致、空集时撤回、恢复及 `refreshContext` 的必需/可选项边界。该专项可追加一个插件目录以比较已安装版与工作区版。Alpha 3 使用 `tests/alpha3-host.mjs`，RC.5 使用下列旧版烟测；都不打开生产会话、不启动引擎、不调用模型。
 
 ```powershell
 node tests/host-smoke.mjs "<宿主 app 根目录>"
@@ -79,7 +92,7 @@ node tests/host-smoke.mjs "<宿主 app 根目录>"
 验证项：
 
 - 插件真实加载，已知身份与新版多工具委派规则进入中文组装结果。
-- 通用工具 description 与参数 schema 保持原文；0.2.1 宿主按来源插件的 before-next 方式追加 Git Bash 附加指导时翻译为中文；0.2.2-rc.1 起工具声明由 provider 持有（assemble 只从 `context.toolSet` 读工具名），声明保持原文（已知边界）。
+- 通用工具 description 与参数 schema 保持原文。旧 RC 宿主测试其 `toolSet` 入口；Alpha 3/4 的独立用例使用宿主实际 `ToolStep`。旧版的 Git Bash description 附加翻译只适用于组装值携带 `tools` 的版本。
 - Blender 译表有纯函数全文覆盖；已知 MCP 服务器无需版本证明，按原文守卫翻译，未知服务器不套用其他服务器的译表。已核验 Git Bash context 与其余运行时上下文在 `refreshContext` 重建后保留中文（条目改挂 `prompt-zh:*` 自有名字），并断言标题句与 required 条目仍为英文的边界。
 - 插件先加载、preset 后注册时，旧全局接线漏译；初始化后的作用域接线修复该顺序。
 - 已有／新建 agent、真实时间插件、缺省／已知时区、子作用域路由与冻结消息。
@@ -124,7 +137,7 @@ console.log(translateInjectedText('Elapsed since the preceding step context: una
 
 **推送 main 本身不发布；GitHub Release 成功也不代表 npm job 成功。** 发布后分别核验 workflow、Release 资产、npm 版本及 `latest` 标签，不绕过 environment 审批或权限。
 
-发布包包括 `lib`、`icon.svg`、patch、许可证、README、更新记录、文档和横幅；测试与开发脚本仅留在仓库。文档相对链接的目标随包携带，README 图片使用仓库 main 的 raw URL。
+发布包包括 `lib`、`icon.svg`、patch、许可证、README、更新记录、文档、横幅和供手动调用的只读巡检脚本。巡检不会在安装或运行插件时自行执行；测试和其他开发脚本仅留在仓库。README 图片使用仓库 main 的 raw URL。
 
 本地预检（只落盘到当前仓库，不发布）：
 
