@@ -52,8 +52,8 @@ Use the target returned by spawn_teammate or list_agents for send_message, or as
 
 // 每个断言：修复后译文里必须出现的片段
 const EXPECTED = {
-	plan: ['你处于 plan mode', '先只读探索', '各模式保持相同的工具目录', '可通过检查查明的事实', '计划应写明目标与验收标准', '提交计划时，exit_plan_mode', '不要在能自行查明时问用户代码在哪里', '不要以普通回复粘贴最终计划', '并请用户手动切换模式'],
-	deliverables: ['每张被展示的文件都会在回复下方加一张卡片', '除非独立卡片能提供有用的访问方式', '在命令、配置表达式和代码块之外', '包括重复提及和表格中的提及'],
+	plan: ['只能规划', '确认答复不算批准', '通过 exit_plan_mode 获批或用户切换模式', '先只读探索', '禁止改文件或配置', '以计划模式为准', '只问用户必须决定', '验收标准', '边界和失败模式', '唯一且最后的工具调用', '以 # 标题开头的完整 Markdown', '不要以普通回复提交', '请用户手动切换模式'],
+	deliverables: ['最终回复先给结果', '完整相对路径或绝对路径', '表格及重复提及也一样', '![描述](<路径>)', '#L24-L30', ':24–30', '仅在文件卡片方便打开完整交付物时用 present', '不要只列改动的源码或重复已内联的结果'],
 	files: ['fs-observation-policy'],
 	identity: ['AI agent'],
 	jobs: ['job_output']
@@ -69,6 +69,7 @@ const planOut = translate('plan:policy', PLAN_EN)
 check('plan:policy', planOut, EXPECTED.plan)
 const deliverOut = translate('ui:deliverable-file-references', DELIVERABLES_EN)
 check('ui:deliverable-file-references', deliverOut, EXPECTED.deliverables)
+results.push({ label: '交付说明去除卡片显示细节', ok: !deliverOut.includes('预览与本机打开'), missing: [] })
 const filesOut = filePolicy(new Set(['read', 'write', 'edit', 'glob', 'grep']))
 check('filePolicy', filesOut, EXPECTED.files)
 const identOut = translate('harness:identity', IDENTITY_EN)
@@ -316,9 +317,9 @@ check('tool:pty', ptyOut, ['仅在需要持久终端状态或交互式 stdin 时
 const sessionQueryOut = translate('tool:session-query', SESSION_QUERY_EN)
 check('tool:session-query', sessionQueryOut, ['需要定位既往会话中的相关工作用 session_search', '搜索结果不带游标，且限定在当前工作区', 'session_event_read 跟进'])
 const harnessSourceRtOut = translate('harness:source', HARNESS_SOURCE_RT_EN)
-check('harness:source（运行时命名形态）', harnessSourceRtOut, ['运行时上下文会指明 DeepSeek Harness 的实现目录', '绝不要从检出路径推断工作目录', '此 checkout 仅用于检查或扩展 DSH 本身'])
+check('harness:source（运行时命名形态）', harnessSourceRtOut, ['实现目录见运行时上下文', '不要从实现目录推断', '仅供检查或扩展 DSH', '用 pwd 确认工作目录'])
 const webSurfaceRtOut = translate('app:web-surface', WEB_SURFACE_RT_EN)
-check('app:web-surface（运行时命名形态）', webSurfaceRtOut, ['你通过运行时上下文给出的 URL', 'client-plugin 的 HMR 接收器已启用', 'window.__DSH_BOOT__'])
+check('app:web-surface（运行时命名形态）', webSurfaceRtOut, ['URL 见运行时上下文', '浏览器不自带 DOM、路由或截图', 'pnpm run dev:web', '重建并刷新此 URL 验证', 'window.__DSH_BOOT__', '不启动替代服务器'])
 const idemRc2 = translate('tool:pty', ptyOut) === ptyOut && translate('tool:session-query', sessionQueryOut) === sessionQueryOut
   && translate('harness:source', harnessSourceRtOut) === harnessSourceRtOut && translate('app:web-surface', webSurfaceRtOut) === webSurfaceRtOut
 

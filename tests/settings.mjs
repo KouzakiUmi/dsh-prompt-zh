@@ -36,8 +36,10 @@ export async function settingsChecks() {
     assert.equal(manifest.dsh.compatibility.dsh, range);
     for (const version of compatible) assert.ok(satisfiesRange(version, range), `${version} 不在 DSH 兼容范围 ${range}`);
     assert.ok(satisfiesRange('0.2.3-rc.1', range), '0.2.x 后续预发布应自动放行，不再需要逐版修改声明');
-    assert.ok(!satisfiesRange('0.3.0-rc.1', range), '0.3.0 线（含预发布）不能自动放行');
-    assert.ok(!satisfiesRange('0.3.0-0', range), 'DSH 兼容范围不能越过 0.3.0 线');
+    const has030Baseline = compatible.some((version) => version.startsWith('0.3.0-'));
+    assert.equal(satisfiesRange('0.3.0-rc.1', range), has030Baseline, '只有登记了 0.3.0 已核验基线时，0.3.0 线才放行');
+    assert.equal(satisfiesRange('0.3.0-0', range), has030Baseline, '0.3.0 线是否放行必须与已核验基线一致');
+    assert.ok(!satisfiesRange('0.3.1-0', range), 'DSH 兼容范围不能越过 0.3.1 线');
     for (const component of COMPONENTS.filter((item) => !item.thirdParty)) {
       assert.deepEqual([...component.versions].sort(), compatible, component.id);
       for (const row of rows.filter((item) => item.component === component.id)) assert.deepEqual([...row.versions].sort(), compatible, row.id);

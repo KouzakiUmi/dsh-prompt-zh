@@ -1,6 +1,6 @@
 // 直接驱动已注册的瀑布，不使用生产 Profile、真实 Agent 或模型。
 import assert from 'node:assert/strict';
-import { apply } from '../lib/index.js';
+import { apply, getRules } from '../lib/index.js';
 
 const scope = {};
 const declared = (...names) => names.map(name => ({ name }));
@@ -54,6 +54,31 @@ assert.equal(byName(known.sections, sdk.name), sdk);
 assert.equal(byName(known.sections, upstreamRetirement.name), upstreamRetirement);
 assert.equal('tools' in known, false, '不能把工具声明加入新宿主的 presentation');
 
+const persona = { name: 'deployment:persona-prefix', order: 1, text: 'You are a coding agent powered by the {{model}} model.' };
+const language = '必须使用简体中文思考和输出面向用户的说明（含进度和最终回复）；代码、标识符、引文及指定交付格式保持原样。';
+const personaWithLanguage = `你是由 {{model}} 模型驱动的编程代理。\n${language}`;
+for (const context of [{ scope }, step([]), step(names)]) {
+  const result = await assemble(context, { ...base, sections: [persona, ...sections] });
+  assert.equal(byName(result.sections, persona.name).text, personaWithLanguage);
+  assert.equal(byName((await assemble(context, result)).sections, persona.name).text, personaWithLanguage);
+}
+const blankPersona = { ...persona, text: '' };
+assert.equal(byName((await assemble({ scope }, { ...base, sections: [blankPersona] })).sections, persona.name).text, language);
+const legacyPersona = { ...persona, text: '自定义身份。\n必须使用简体中文思考和回答。' };
+assert.equal(byName((await assemble(step(names), { ...base, sections: [legacyPersona] })).sections, persona.name).text,
+  `自定义身份。\n${language}`);
+const completePersona = { ...persona, complete: true };
+for (const context of [{ scope }, step(names)]) {
+  assert.equal(byName((await assemble(context, { ...base, sections: [completePersona] })).sections, persona.name), completePersona);
+}
+const languageId = getRules().find(rule => rule.source === 'generated: Chinese language instruction').id;
+const customLanguage = '必须使用简体中文推理和答复。';
+const customizeLanguage = harness({}, { overrides: { [languageId]: customLanguage } });
+const customizedPersona = await customizeLanguage({ scope }, { ...base, sections: [persona] });
+assert.equal(byName(customizedPersona.sections, persona.name).text, `你是由 {{model}} 模型驱动的编程代理。\n${customLanguage}`);
+assert.equal(byName((await customizeLanguage({ scope }, customizedPersona)).sections, persona.name).text,
+  byName(customizedPersona.sections, persona.name).text);
+
 // 旧形态仍可用；传给旧服务的作用域和步骤不丢失。
 const legacySet = { view: owner => { assert.equal(owner, scope); return new Map(names.map(n => [n, null])); } };
 assert.deepEqual(await assemble({ scope, toolSet: legacySet }), known);
@@ -88,8 +113,16 @@ originalNotEmpty(await assemble({}, withOwner), withOwner);
 const legacyWithoutOrder = { ...base, sections: [{ name: 'tool:read', text: 'Keep the source.' }] };
 assert.deepEqual(await assemble({}, legacyWithoutOrder), legacyWithoutOrder);
 
-// 旧的单句可压缩，不能据此前缀吞掉 Alpha.4 新增的并发上限、等待、写入审阅或未知尾段。
-for (const text of [multi, short + '\n\nFuture restrictions.', oldShort + '\n\nChanged permissions.']) {
+// 已知 Alpha.4 完整规则保留并发上限、等待、结果和写入审阅；前缀相同的未知变体不改。
+const alpha4 = { ...base, sections: [{ name: 'tool:subagent', order: 4, text: multi }] };
+const alpha4Result = await assemble(step(names), alpha4);
+const guidance = byName(alpha4Result.sections, 'tool:subagent').text;
+for (const fragment of ['subagent 委派', '最多并发 8 个子代理', '不轮询', '集齐必要结果', '协调 Bash', '检查最终 diff 并运行相关测试']) {
+  assert.ok(guidance.includes(fragment), fragment);
+}
+assert.equal(byName(alpha4Result.sections, 'policy:delegation')?.retire, true, '长版原位改写，不再生成一份重复的委派提示');
+assert.equal(byName((await assemble(step(['read']), alpha4)).sections, 'tool:subagent').text, multi);
+for (const text of [multi + '\nNew permissions.', multi.replace('is 8.', 'is unknown.'), short + '\n\nFuture restrictions.', oldShort + '\n\nChanged permissions.']) {
   const extended = { ...base, sections: [{ name: 'tool:subagent', order: 4, text }] };
   assert.equal(byName((await assemble(step(names), extended)).sections, 'tool:subagent').text, text);
 }
@@ -102,3 +135,4 @@ assert.equal(byName((await custom({ scope })).sections, 'tool:jobs').text, byNam
 assert.equal(byName((await custom(step(names))).sections, 'tool:jobs').text, userJobs);
 const disabled = harness({}, { disabledComponents: ['core', 'context'] });
 originalNotEmpty(await disabled(step(names)));
+assert.equal(byName((await disabled({ scope }, { ...base, sections: [persona] })).sections, persona.name), persona);
