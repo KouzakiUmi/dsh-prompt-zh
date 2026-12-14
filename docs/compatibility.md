@@ -2,6 +2,10 @@
 
 [返回主页](../README.md) · [开发与验证](development.md) · [历史报告](audit-report.md)
 
+## 0.3.0-rc.2 验证（2026-12-14）
+
+使用 npm 官方 Core `0.3.0-rc.2`，通过 `tests/core-compat.mjs` 和 `tests/host-smoke.mjs`。五个核心组件登记为精确匹配；未启动生产 Profile、桌面界面或远端推理。
+
 ## 0.3.0-rc.1 验证（2026-12-14）
 
 使用官方 npm `0.3.0-rc.1` 的同版组件、Cordis `4.2.0` 和 Schemastery `3.20.0`，运行 `tests/core-compat.mjs` 和 `tests/host-smoke.mjs`。实测真实宿主的系统提示组装／刷新、作用域监听生命周期、配置 Schema 往返、工作区指令、技能目录及清空、时间和时区注入。五个核心组件登记为精确匹配；不更改未命中文本或第三方门控，也不代表完整生产 Profile、浏览器界面或远端推理已验。
