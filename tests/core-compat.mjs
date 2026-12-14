@@ -49,7 +49,8 @@ let available = [skill];
 const fake = {
   tools: { register: t => tools.set(t.name, t), get: n => tools.get(n) },
   skills: { snapshot: async () => ({ complete: true, skills: available }) },
-  workingDirectory: { ensure: async () => '/fixture', environment: () => undefined },
+  workingDirectory: { host: () => undefined, ensure: async () => '/fixture', environment: () => undefined },
+  get: () => undefined,
   fiber: { assertActive() {} },
   sessionProjections: { register: def => ({ stateOf: () => def.init() }) },
   on: (event, fn) => { assert.equal(event, 'agent/pre-step'); handlers.push(fn); },
