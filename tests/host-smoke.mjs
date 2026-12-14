@@ -21,6 +21,21 @@ const { createScope, scopeTarget } = await load('@deepseek-ai/dsh-scope');
 const { createUserMessage } = await load('@deepseek-ai/dsh-llm');
 const ctx = new Context();
 const live = [];
+// RC1 SystemPrompt injects projections before initialization; use the same scope-local fixture for later time-context checks.
+class TestProjections extends Service {
+  definitions = new Map();
+  constructor(owner) { super(owner, 'sessionProjections'); }
+  register(definition) {
+    this.definitions.set(definition.key, definition);
+    this.ctx.effect(() => () => this.definitions.delete(definition.key));
+    // 0.2.2-rc.1 的 register 返回（或 await 后给出）带 stateOf(session) 的句柄；
+    // 旧宿主（≤0.2.1）改为在服务上按 key 查询。同一桩同时支持两种调用。
+    return { stateOf: () => this.definitions.get(definition.key).init() };
+  }
+  stateOf(_session, key) { return this.definitions.get(key).init(); }
+}
+const projections = ctx.plugin((owner) => { new TestProjections(owner); });
+await projections;
 class TestAgents extends Service {
   constructor(owner) { super(owner, 'agents'); }
   list() { return [...live]; }
@@ -202,20 +217,6 @@ await localization.ctx.inject(['agents'], () => {});
 assert.match((await step(a)).messages[0].content[0].text, /^准备第 2 轮/);
 console.log('PASS host: agents 服务恢复重新回补');
 // 再用宿主真正的 time-context 插件生成文本，而非只测试手写字面量。
-class TestProjections extends Service {
-  definitions = new Map();
-  constructor(owner) { super(owner, 'sessionProjections'); }
-  register(definition) {
-    this.definitions.set(definition.key, definition);
-    this.ctx.effect(() => () => this.definitions.delete(definition.key));
-    // 0.2.2-rc.1 的 register 返回（或 await 后给出）带 stateOf(session) 的句柄；
-    // 旧宿主（≤0.2.1）改为在服务上按 key 查询。同一桩同时支持两种调用。
-    return { stateOf: () => this.definitions.get(definition.key).init() };
-  }
-  stateOf(_session, key) { return this.definitions.get(key).init(); }
-}
-const projections = ctx.plugin((owner) => { new TestProjections(owner); });
-await projections;
 const c = { session: { seq: 0 } };
 const cScope = createScope(ctx, c, { parent: a });
 await cScope.ctx.fiber;
@@ -230,14 +231,15 @@ for (const messages of [[], [createUserMessage({
 })]]) {
   const actual = (await step(c, messages)).messages.at(-1);
   assert.equal(actual.source.kind, 'time-context');
-  assert.match(actual.content[0].text, /^准备第 2 轮、第 1 步/);
+  const text = actual.content[0].text;
+  const reminder = /^<system-reminder>\n([\s\S]*?)\n<\/system-reminder>$/u.exec(text);
+  assert.match(reminder?.[1] ?? text, /^准备第 2 轮、第 1 步/);
   assert.ok(actual.content[0].text.includes(messages.length ? '浏览器时区：UTC' : '浏览器时区：不可用'));
   assert.ok(!actual.content[0].text.includes('Elapsed since'));
 }
 console.log('PASS host: 真实 time-context 插件/子作用域/时区已知与缺省');
 await cScope.dispose();
 await ctx.parallel(scopeTarget(c, c), 'agent/disposed', { agent: c });
-await projections.dispose();
 await localization.dispose();
 assert.equal((await step(a)).messages[0], message);
 console.log('PASS host: 插件卸载清理在 agent.ctx 注册的外部效果');
@@ -247,4 +249,5 @@ await bScope.dispose();
 await restoredRegistry.dispose();
 await packagesStub.dispose();
 await promptService.dispose();
+await projections.dispose();
 console.log('host smoke: ALL PASS');
