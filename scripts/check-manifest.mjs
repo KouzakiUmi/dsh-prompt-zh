@@ -30,7 +30,7 @@ else if (!existsSync(join(root, dsh.bundle.patch))) fail('dsh.bundle.patch 指�
 else ok('dsh.bundle.patch -> ' + dsh.bundle.patch);
 
 // DSH 范围放行后续 alpha/rc，dshReleases 只记录已核验基线；
-// 范围必须覆盖每个 compatible 版本；进入 0.3.0 线必须已有 0.3.0 基线，且不得越过尚未验收的 0.3.1 线。
+// 只声明最低宿主版本；范围不得被已核验版本清单限制。
 const dshRange = pkg.engines?.dsh;
 const releaseStates = Object.entries(dsh.compatibility?.dshReleases || {});
 const supported = releaseStates.filter(([, state]) => state === 'compatible').map(([version]) => version).sort();
@@ -42,14 +42,12 @@ else if (!supported.length) fail('dshReleases 至少需要一个 compatible 版�
 else {
   try {
     const outside = supported.filter((version) => !satisfiesRange(version, dshRange));
-    const enters030 = satisfiesRange('0.3.0-0', dshRange) || satisfiesRange('0.3.0', dshRange);
-    const has030Baseline = supported.some((version) => version.startsWith('0.3.0-'));
     if (outside.length) fail(`DSH 范围未覆盖已核验版本: ${outside.join(', ')}`);
-    else if (enters030 && !has030Baseline) {
-      fail('DSH 范围已进入 0.3.0 线，但 dshReleases 没有 0.3.0 的已核验基线');
-    } else if (satisfiesRange('0.3.1-0', dshRange)) {
-      fail('DSH 范围越过 0.3.1 线；0.3.1 尚未验收，需先更新范围与基线再发版');
-    } else ok(`DSH 范围 ${dshRange} 覆盖 ${supported.length} 个已核验版本${enters030 ? '，含 0.3.0 线' : '，且止于 0.2.x'}`);
+    else if (dshRange !== '>=0.2.1-alpha.2') fail('DSH 仅声明最低宿主版本，不应设置上限或未来版本白名单');
+    else if (satisfiesRange('0.2.1-alpha.1', dshRange)) fail('DSH 范围错误放行低于最低要求的版本');
+    else if (!['0.4.0-alpha.1', '0.5.0-alpha.2', '1.0.0'].every(version => satisfiesRange(version, dshRange))) {
+      fail('DSH 范围未放行后续预发布／正式版本');
+    } else ok(`DSH 最低版本范围 ${dshRange} 覆盖 ${supported.length} 个已核验版本；未来版本不自动标记为已核验`);
   } catch (error) {
     fail('DSH 范围无法解析: ' + error.message);
   }

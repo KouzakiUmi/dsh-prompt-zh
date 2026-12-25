@@ -2,6 +2,10 @@
 
 [返回主页](../README.md) · [开发与验证](development.md) · [历史报告](audit-report.md)
 
+## 0.4.0-alpha.1 验证（2026-12-25）
+
+官方 npm Core `0.4.0-alpha.1`（Cordis `4.2.2-alpha.3`、Schemastery `3.20.2-alpha.3`）通过 `tests/core-compat.mjs` 与 `tests/host-smoke.mjs` 离线回归；实际 Core 的工作区、技能目录、时间注入、Schema 和 Cordis 生命周期通过。登记此精确基线，其余未来宿主只允许尝试加载，不视为已核验。未测试生产 Profile、实际桌面界面或远端推理。
+
 ## 0.3.0-rc.2 验证（2026-12-14）
 
 使用 npm 官方 Core `0.3.0-rc.2`，通过 `tests/core-compat.mjs` 和 `tests/host-smoke.mjs`。五个核心组件登记为精确匹配；未启动生产 Profile、桌面界面或远端推理。
@@ -103,13 +107,13 @@ Host＋Client 接入已核验 Core `0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc
 
 **这些是具体包和桌面壳的版本，不是 DSH CLI 或 DSH 自带 npm 管理器版本。** 本轮不以 `dsh --version` 推断 Core，也未单独验证 CLI 发行版本。
 
-1.3.8 登记了八个历史基线（`0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc.2` 至 `0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.3`）。1.3.10 保留这些记录，并加入页首三版；五个核心组件共用经测试与 `dshReleases` 对照的基线。`engines.dsh` 和 `dsh.compatibility.dsh` 仍是 `>=0.2.1-alpha.2 <0.3.0-0`：满足区间不证明该精确版本测试通过。Git Bash/Hindsight 的精确门控、MCP 原文守卫互相独立，未因 Core 升级放宽。
+1.3.8 登记了八个历史基线（`0.2.1-alpha.2`、`0.2.1-alpha.3`、`0.2.1-rc.2` 至 `0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.3`）。1.3.10 保留这些记录，并加入页首三版；五个核心组件共用经测试与 `dshReleases` 对照的基线。`engines.dsh` 和 `dsh.compatibility.dsh` 现为 `>=0.2.1-alpha.2`：满足区间不证明该精确版本测试通过。Git Bash/Hindsight 的精确门控、MCP 原文守卫互相独立，未因 Core 升级放宽。
 
 2026-11-14 复核当前桌面安装包（`DSH NEXT` 壳 `2.0.23-next` 随包 Core `0.2.2-rc.3`，cordis `4.1.0`，schemastery `3.19.0`）：只读解析 ASAR 索引并解包到临时目录后运行 host-smoke，rc.3 宿主 ALL PASS（插件真实加载、assemble、时间注入、作用域监听、卸载／恢复与 `refreshContext` 边界）；宿主 `evaluatePluginCompatibility` 按 includePrerelease 语义判定新范围命中。与 npm 发布的 `0.2.2-rc.1` 对照 `dsh-system-prompt`、`dsh-time-context`、`dsh-agent-instructions`、`dsh-tool-skill`、`dsh-agent-loop`、`dsh-scope`、`dsh-app-boot`：`dsh-time-context`、`dsh-agent-instructions`、`dsh-scope` 的 JS 无差异；`dsh-system-prompt`（PTY 面板 section 等）、`dsh-tool-skill`（team/mode）、`dsh-agent-loop`（运行时上下文实现）与 `dsh-app-boot`（WSL 平台支持）存在差异。新增或变更的英文未逐条补译，按原文守卫未命中时保留英文。本轮未做全包逐文件 SHA256 对照、设置页浏览器回归和生产 Profile 保存验收。
 
 ## 插件库兼容与固定来源复核
 
-`engines.dsh` 与 `dsh.compatibility.dsh` 使用 0.2.x 范围，`dshReleases` 单独记录已核验基线，避免市场把范围缺失误解为完全未声明兼容。发布前清单与设置回归会检查范围覆盖每个 compatible 版本，并拒绝越过尚未验收的 0.3.0 线；范围放行不等于其他 Core 版本的新增英文已验收。
+`engines.dsh` 与 `dsh.compatibility.dsh` 只声明 `>=0.2.1-alpha.2`。宿主按 includePrerelease 规则比较版本；未来预发布／正式版本不再需要逐版放行。发布前检查范围覆盖每个 compatible 版本，并用低于最低要求的版本和未来版本作正反例。只有实际核验才更新 `dshReleases` 与运行时组件版本元数据；范围放行不等于新增英文已验收。
 
 DSH STORE 的固定源码策略还会识别文件与网络能力。本插件通过 Host 只读包 manifest 名称／版本，并由 Client 对已认证的固定同源诊断路径发 GET；配置保存使用宿主原生表单。这些是应如实审阅的功能，不为通过扫描而隐藏。商店目录更新、固定提交审阅与安装资格是独立步骤，GitHub／npm 发布成功不代表商店已恢复可安装；详见 [DSH STORE 规则](https://github.com/AI-Scarlett/DSH-Store/blob/main/registry/README.md)。
 
