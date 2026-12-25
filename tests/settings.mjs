@@ -36,17 +36,18 @@ export async function settingsChecks() {
     assert.equal(manifest.dsh.compatibility.dsh, range);
     for (const version of compatible) assert.ok(satisfiesRange(version, range), `${version} 不在 DSH 兼容范围 ${range}`);
     assert.ok(satisfiesRange('0.2.3-rc.1', range), '0.2.x 后续预发布应自动放行，不再需要逐版修改声明');
-    const has030Baseline = compatible.some((version) => version.startsWith('0.3.0-'));
-    assert.equal(satisfiesRange('0.3.0-rc.1', range), has030Baseline, '只有登记了 0.3.0 已核验基线时，0.3.0 线才放行');
-    assert.equal(satisfiesRange('0.3.0-0', range), has030Baseline, '0.3.0 线是否放行必须与已核验基线一致');
-    assert.ok(!satisfiesRange('0.3.1-0', range), 'DSH 兼容范围不能越过 0.3.1 线');
+    assert.equal(range, '>=0.2.1-alpha.2');
+    assert.ok(!satisfiesRange('0.2.1-alpha.1', range), '低于最低版本仍应拒绝');
+    for (const v of ['0.3.0-rc.5', '0.4.0-alpha.1', '0.5.0-alpha.2', '1.0.0']) {
+      assert.ok(satisfiesRange(v, range), `新宿主 ${v} 不应只因版本号被拒绝`);
+    }
     for (const component of COMPONENTS.filter((item) => !item.thirdParty)) {
       assert.deepEqual([...component.versions].sort(), compatible, component.id);
       for (const row of rows.filter((item) => item.component === component.id)) assert.deepEqual([...row.versions].sort(), compatible, row.id);
     }
   });
   check('settings: 已验证的三个核心版本显示精确基线，范围内未核验版不显示为已验证', () => {
-    for (const [version, status] of [['0.2.2-rc.5', 'exact'], ['0.2.3-alpha.3', 'exact'], ['0.2.3-alpha.4', 'exact'], ['0.2.3-alpha.5', 'mismatch']]) {
+    for (const [version, status] of [['0.2.2-rc.5', 'exact'], ['0.2.3-alpha.3', 'exact'], ['0.2.3-alpha.4', 'exact'], ['0.2.3-alpha.5', 'mismatch'], ['0.4.0-alpha.1', 'exact'], ['0.5.0-alpha.2', 'mismatch']]) {
       const versions = Object.fromEntries(COMPONENTS.filter(c => !c.thirdParty).map(c => [c.id, { version }]));
       const report = new TranslationRuntime({}, () => versions).describe();
       const core = report.components.filter(c => !c.thirdParty);
